@@ -27,4 +27,20 @@ router.get('/topics/:scope', (req, res) => {
   res.json(topics);
 });
 
+router.post('/topics', (req, res) => {
+  const { title, description, scope } = req.body;
+  if (!title || !description || !scope) {
+    return res.status(400).json({ message: 'Missing required fields' });
+  }
+
+  const newTopic = {
+    id: topicsData[scope].length + 1,
+    title,
+    description
+  };
+
+  topicsData[scope].push(newTopic);
+  res.status(201).json(newTopic);
+});
+
 module.exports = router;

@@ -1,39 +1,33 @@
 require('dotenv').config();
 const express = require('express');
+const mongoose = require('mongoose');
+const helmet = require('helmet');
+const cors = require('cors');
 const authRoutes = require('./routes/authRoutes');
-const protectedRoutes = require('./routes/protectedRoutes');
-const topicRoutes = require('./routes/topicRoutes');
-require('./config/db');
+const postRoutes = require('./routes/postRoutes');
+const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
-const port = process.env.PORT || 3000;
 
+// Connect to MongoDB
+require('./config/db');
+
+// Middleware
 app.use(express.json());
+app.use(helmet());
+app.use(cors());
+
+// Root route
+app.get('/', (req, res) => {
+  res.json({ message: 'Welcome to the Nuanced Politics API' });
+});
+
+// Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/topics', topicRoutes);
-app.use('/api', protectedRoutes);
+app.use('/api/posts', postRoutes);
 
-app.get('/ping', (req, res) => {
-  res.status(200).send('OK');
-});
+// Error handling middleware
+app.use(errorHandler);
 
-const http = require('http');
-const socketIo = require('socket.io');
-const { Server } = require('socket.io');
-
-const server = http.createServer(app);
-const io = new Server(server, {});
-
-app.set('io', io);
-
-io.on('connection', (socket) => {
-  console.log('A user connected');
-  // Handle any sockets events here
-  // ...
-});
-
-server.listen(port, () => {
-  console.log('Server and Socket.io running on port ${port}');
-});
-
-require('./tasks/summaryCron');
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
