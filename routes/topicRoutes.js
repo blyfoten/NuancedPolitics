@@ -1,23 +1,10 @@
 const express = require('express');
 const router = express.Router();
+const { topicsData, getNextId } = require('../data/topicsStore');
+const { summarizeDebate } = require('../utils/summarizer');
 
-// Mock topics data based on scope for demonstration, normally this would come from a database
-const topicsData = {
-  global: [
-    { id: 1, title: "Climate Change", description: "Discuss on global warming and environmental policies." },
-    { id: 2, title: "Cryptocurrencies", description: "Debate on the future of digital currencies worldwide." }
-  ],
-  national: [
-    { id: 1, title: "Healthcare Reform", description: "What should be done about the national healthcare situation?" },
-    { id: 2, title: "Education System", description: "Discuss the state of our education system." }
-  ],
-  local: [
-    { id: 1, title: "Public Transport", description: "Enhancements on local transportation systems." },
-    { id: 2, title: "Local Elections", description: "Discuss candidates and policies for the upcoming elections." }
-  ]
-};
-
-router.get('/topics/:scope', (req, res) => {
+// Get all topics for a scope
+router.get('/:scope', (req, res) => {
   const { scope } = req.params;
   const topics = topicsData[scope];
   if (!topics) {
@@ -27,20 +14,154 @@ router.get('/topics/:scope', (req, res) => {
   res.json(topics);
 });
 
-router.post('/topics', (req, res) => {
+// Get a single topic by scope and id
+router.get('/:scope/:id', (req, res) => {
+  const { scope, id } = req.params;
+  const topics = topicsData[scope];
+  if (!topics) {
+    return res.status(404).json({ message: 'Scope not found' });
+  }
+
+  const topic = topics.find(t => t.id === parseInt(id));
+  if (!topic) {
+    return res.status(404).json({ message: 'Topic not found' });
+  }
+
+  res.json(topic);
+});
+
+// Create a new topic
+router.post('/', (req, res) => {
   const { title, description, scope } = req.body;
   if (!title || !description || !scope) {
     return res.status(400).json({ message: 'Missing required fields' });
   }
 
+  if (!topicsData[scope]) {
+    return res.status(400).json({ message: 'Invalid scope' });
+  }
+
   const newTopic = {
-    id: topicsData[scope].length + 1,
+    id: getNextId(scope),
     title,
-    description
+    description,
+    arguments: []
   };
 
   topicsData[scope].push(newTopic);
   res.status(201).json(newTopic);
+});
+
+// Add an argument to a topic
+router.post('/:scope/:id/arguments', (req, res) => {
+  const { scope, id } = req.params;
+  const { content, side, username } = req.body;
+
+  if (!content || !side) {
+    return res.status(400).json({ message: 'Content and side (for/against) are required' });
+  }
+
+  if (side !== 'for' && side !== 'against') {
+    return res.status(400).json({ message: 'Side must be "for" or "against"' });
+  }
+
+  const topics = topicsData[scope];
+  if (!topics) {
+    return res.status(404).json({ message: 'Scope not found' });
+  }
+
+  const topic = topics.find(t => t.id === parseInt(id));
+  if (!topic) {
+    return res.status(404).json({ message: 'Topic not found' });
+  }
+
+  const newArgument = {
+    id: topic.arguments.length + 1,
+    content,
+    side,
+    username: username || 'Anonymous',
+    votes: 0,
+    createdAt: new Date().toISOString()
+  };
+
+  topic.arguments.push(newArgument);
+  res.status(201).json(newArgument);
+});
+
+// Vote on an argument (thumbs up / thumbs down)
+router.post('/:scope/:id/arguments/:argId/vote', (req, res) => {
+  const { scope, id, argId } = req.params;
+  const { direction, previousVote } = req.body;
+  // direction: 'up', 'down', or 'undo'
+  // previousVote: 'up', 'down', or null (what the user had before)
+
+  const topics = topicsData[scope];
+  if (!topics) {
+    return res.status(404).json({ message: 'Scope not found' });
+  }
+
+  const topic = topics.find(t => t.id === parseInt(id));
+  if (!topic) {
+    return res.status(404).json({ message: 'Topic not found' });
+  }
+
+  const arg = topic.arguments.find(a => a.id === parseInt(argId));
+  if (!arg) {
+    return res.status(404).json({ message: 'Argument not found' });
+  }
+
+  // Undo the previous vote first
+  if (previousVote === 'up') {
+    arg.votes -= 1;
+  } else if (previousVote === 'down') {
+    arg.votes += 1;
+  }
+
+  // Apply new vote (unless undoing)
+  if (direction === 'up') {
+    arg.votes += 1;
+  } else if (direction === 'down') {
+    arg.votes -= 1;
+  }
+  // direction === 'undo' means we just removed the previous vote above
+
+  res.json({ id: arg.id, votes: arg.votes });
+});
+
+// Generate AI summary for a topic's debate
+router.get('/:scope/:id/summary', async (req, res) => {
+  const { scope, id } = req.params;
+  const topics = topicsData[scope];
+  if (!topics) {
+    return res.status(404).json({ message: 'Scope not found' });
+  }
+
+  const topic = topics.find(t => t.id === parseInt(id));
+  if (!topic) {
+    return res.status(404).json({ message: 'Topic not found' });
+  }
+
+  const forArgs = topic.arguments.filter(a => a.side === 'for');
+  const againstArgs = topic.arguments.filter(a => a.side === 'against');
+
+  if (forArgs.length === 0 && againstArgs.length === 0) {
+    return res.json({
+      forBullets: [],
+      againstBullets: [],
+      verdict: 50,
+      empty: true
+    });
+  }
+
+  try {
+    const summary = await summarizeDebate(topic.title, forArgs, againstArgs);
+    if (!summary) {
+      return res.status(500).json({ message: 'Failed to generate summary' });
+    }
+    res.json(summary);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
 });
 
 module.exports = router;

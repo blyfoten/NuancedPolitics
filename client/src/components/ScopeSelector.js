@@ -1,11 +1,23 @@
 import React from 'react';
 
-const ScopeSelector = ({ onScopeChange }) => {
+const scopes = [
+  { key: 'global', label: 'Global' },
+  { key: 'national', label: 'National' },
+  { key: 'local', label: 'Local' },
+];
+
+const ScopeSelector = ({ currentScope, onScopeChange }) => {
   return (
-    <div>
-      <button onClick={() => onScopeChange('global')}>Global</button>
-      <button onClick={() => onScopeChange('national')}>National</button>
-      <button onClick={() => onScopeChange('local')}>Local</button>
+    <div className="np-scope-selector">
+      {scopes.map(({ key, label }) => (
+        <button
+          key={key}
+          className={`np-scope-btn${currentScope === key ? ' active' : ''}`}
+          onClick={() => onScopeChange(key)}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 };

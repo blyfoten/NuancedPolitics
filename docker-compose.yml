@@ -1,0 +1,18 @@
+version: "3.8"
+
+services:
+  mongodb:
+    image: mongo:7
+    container_name: nuancedpolitics-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: blyfoten
+      MONGO_INITDB_ROOT_PASSWORD: blafiten
+      MONGO_INITDB_DATABASE: NuancedPolitics
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:
