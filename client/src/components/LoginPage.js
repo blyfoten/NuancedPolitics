@@ -112,6 +112,10 @@ function LoginPage() {
         <div className="np-auth-link">
           Don't have an account? <Link to="/register">Create one</Link>
         </div>
+        <div className="np-auth-link mt-2">
+          Your chosen username &amp; posted opinions are public; your email stays private.{' '}
+          <Link to="/privacy">Privacy &amp; data deletion</Link>
+        </div>
       </div>
     </div>
   );

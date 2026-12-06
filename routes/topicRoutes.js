@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { topicsData, getNextId } = require('../data/topicsStore');
 const { summarizeDebate } = require('../utils/summarizer');
+const { optionalAuth } = require('../middleware/auth');
 
 // Get all topics for a scope
 router.get('/:scope', (req, res) => {
@@ -53,7 +54,7 @@ router.post('/', (req, res) => {
 });
 
 // Add an argument to a topic
-router.post('/:scope/:id/arguments', (req, res) => {
+router.post('/:scope/:id/arguments', optionalAuth, (req, res) => {
   const { scope, id } = req.params;
   const { content, side, username } = req.body;
 
@@ -70,16 +71,18 @@ router.post('/:scope/:id/arguments', (req, res) => {
     return res.status(404).json({ message: 'Scope not found' });
   }
 
-  const topic = topics.find(t => t.id === parseInt(id));
+  const topic = topics.find(t => t.id === parseInt(id, 10));
   if (!topic) {
     return res.status(404).json({ message: 'Topic not found' });
   }
 
+  const maxId = topic.arguments.reduce((acc, a) => Math.max(acc, a.id || 0), 0);
   const newArgument = {
-    id: topic.arguments.length + 1,
+    id: maxId + 1,
     content,
     side,
     username: username || 'Anonymous',
+    authorId: req.user?.id ? String(req.user.id) : null,
     votes: 0,
     createdAt: new Date().toISOString()
   };

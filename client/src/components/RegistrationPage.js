@@ -122,6 +122,10 @@ function RegistrationPage() {
         <div className="np-auth-link">
           Already have an account? <Link to="/login">Sign in</Link>
         </div>
+        <div className="np-auth-link mt-2">
+          Your chosen username &amp; posted opinions are public; your email stays private.{' '}
+          <Link to="/privacy">Privacy &amp; data deletion</Link>
+        </div>
       </div>
     </div>
   );

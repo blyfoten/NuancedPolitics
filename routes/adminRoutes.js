@@ -3,7 +3,8 @@ const router = express.Router();
 const { topicsData, getAllTitles, getNextId } = require('../data/topicsStore');
 const { generateTopics, generateArguments } = require('../utils/aiGenerator');
 const { summarizeDebate } = require('../utils/summarizer');
-const { getAllConfig, getConfig, updateConfig, resetConfig, getDefaults } = require('../utils/aiConfig');
+const { getAllConfig, updateConfig, resetConfig } = require('../utils/aiConfig');
+const { detectCliProviders, runHeadlessPrompt } = require('../utils/aiRunner');
 
 // ─── Dashboard Stats ────────────────────────────────────────────────
 
@@ -29,6 +30,46 @@ router.get('/stats', (req, res) => {
   res.json(stats);
 });
 
+// ─── Headless CLI Providers ─────────────────────────────────────────
+
+router.get('/ai-providers', (req, res) => {
+  res.json(detectCliProviders());
+});
+
+router.post('/ai-providers/test', async (req, res) => {
+  const { provider = 'auto', model = '', effort = 'low' } = req.body || {};
+
+  try {
+    const result = await runHeadlessPrompt({
+      prompt: 'Reply ONLY with JSON: {"ok": true, "message": "Headless CLI connected"}',
+      provider,
+      model,
+      effort,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          message: { type: 'string' }
+        },
+        required: ['ok', 'message']
+      },
+      timeoutMs: 30000
+    });
+
+    res.json({
+      ok: true,
+      provider: result.provider,
+      durationMs: result.durationMs,
+      reply: result.data?.message || result.text
+    });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      message: error.message
+    });
+  }
+});
+
 // ─── AI Topic Generation ────────────────────────────────────────────
 
 router.post('/generate-topics', async (req, res) => {
@@ -38,11 +79,11 @@ router.post('/generate-topics', async (req, res) => {
     return res.status(400).json({ message: 'Invalid scope' });
   }
 
-  const numTopics = Math.max(1, Math.min(10, parseInt(count) || 3));
+  const numTopics = Math.max(1, Math.min(10, parseInt(count, 10) || 3));
   const existingTitles = getAllTitles();
 
   try {
-    const generated = await generateTopics(numTopics, scope, existingTitles);
+    const { items: generated, provider, durationMs } = await generateTopics(numTopics, scope, existingTitles);
 
     const inserted = [];
     for (const t of generated) {
@@ -57,7 +98,9 @@ router.post('/generate-topics', async (req, res) => {
     }
 
     res.json({
-      message: `Generated ${inserted.length} topics`,
+      message: `Generated ${inserted.length} topics via ${provider} CLI`,
+      provider,
+      durationMs,
       topics: inserted
     });
   } catch (error) {
@@ -74,29 +117,29 @@ router.post('/generate-arguments', async (req, res) => {
     return res.status(400).json({ message: 'Invalid scope' });
   }
 
-  const topic = topicsData[scope].find(t => t.id === parseInt(topicId));
+  const topic = topicsData[scope].find(t => t.id === parseInt(topicId, 10));
   if (!topic) {
     return res.status(404).json({ message: 'Topic not found' });
   }
 
-  const numArgs = Math.max(1, Math.min(10, parseInt(count) || 3));
+  const numArgs = Math.max(1, Math.min(10, parseInt(count, 10) || 3));
 
   try {
-    // Generate for both sides
-    const [forArgs, againstArgs] = await Promise.all([
+    // Generate for both sides in parallel via headless CLI
+    const [forResult, againstResult] = await Promise.all([
       generateArguments(topic.title, numArgs, 'for'),
       generateArguments(topic.title, numArgs, 'against')
     ]);
 
     const inserted = { for: [], against: [] };
 
-    for (const arg of forArgs) {
+    for (const arg of forResult.items) {
       const nextId = topic.arguments.length + 1;
       const newArg = {
         id: nextId,
         content: arg.content,
         side: 'for',
-        username: 'AI Generated',
+        username: `AI (${forResult.provider})`,
         votes: 0,
         createdAt: new Date().toISOString()
       };
@@ -104,13 +147,13 @@ router.post('/generate-arguments', async (req, res) => {
       inserted.for.push(newArg);
     }
 
-    for (const arg of againstArgs) {
+    for (const arg of againstResult.items) {
       const nextId = topic.arguments.length + 1;
       const newArg = {
         id: nextId,
         content: arg.content,
         side: 'against',
-        username: 'AI Generated',
+        username: `AI (${againstResult.provider})`,
         votes: 0,
         createdAt: new Date().toISOString()
       };
@@ -119,7 +162,8 @@ router.post('/generate-arguments', async (req, res) => {
     }
 
     res.json({
-      message: `Generated ${inserted.for.length} for and ${inserted.against.length} against arguments`,
+      message: `Generated ${inserted.for.length} for and ${inserted.against.length} against arguments via ${forResult.provider} CLI`,
+      provider: forResult.provider,
       arguments: inserted
     });
   } catch (error) {
@@ -135,13 +179,14 @@ router.get('/ai-config', (req, res) => {
 
 router.put('/ai-config/:task', (req, res) => {
   const { task } = req.params;
-  const { model, prompt, temperature } = req.body;
+  const { provider, model, effort, prompt } = req.body;
 
   try {
     const settings = {};
+    if (provider !== undefined) settings.provider = provider;
     if (model !== undefined) settings.model = model;
+    if (effort !== undefined) settings.effort = effort;
     if (prompt !== undefined) settings.prompt = prompt;
-    if (temperature !== undefined) settings.temperature = parseFloat(temperature);
 
     const updated = updateConfig(task, settings);
     res.json(updated);
@@ -185,7 +230,7 @@ router.get('/topics/:scope/:id/arguments', (req, res) => {
     return res.status(404).json({ message: 'Scope not found' });
   }
 
-  const topic = topicsData[scope].find(t => t.id === parseInt(id));
+  const topic = topicsData[scope].find(t => t.id === parseInt(id, 10));
   if (!topic) {
     return res.status(404).json({ message: 'Topic not found' });
   }
@@ -200,7 +245,7 @@ router.delete('/topics/:scope/:id', (req, res) => {
     return res.status(404).json({ message: 'Scope not found' });
   }
 
-  const idx = topicsData[scope].findIndex(t => t.id === parseInt(id));
+  const idx = topicsData[scope].findIndex(t => t.id === parseInt(id, 10));
   if (idx === -1) {
     return res.status(404).json({ message: 'Topic not found' });
   }
@@ -216,12 +261,12 @@ router.delete('/topics/:scope/:id/arguments/:argId', (req, res) => {
     return res.status(404).json({ message: 'Scope not found' });
   }
 
-  const topic = topicsData[scope].find(t => t.id === parseInt(id));
+  const topic = topicsData[scope].find(t => t.id === parseInt(id, 10));
   if (!topic) {
     return res.status(404).json({ message: 'Topic not found' });
   }
 
-  const argIdx = topic.arguments.findIndex(a => a.id === parseInt(argId));
+  const argIdx = topic.arguments.findIndex(a => a.id === parseInt(argId, 10));
   if (argIdx === -1) {
     return res.status(404).json({ message: 'Argument not found' });
   }
@@ -237,7 +282,7 @@ router.post('/topics/:scope/:id/re-summarize', async (req, res) => {
     return res.status(404).json({ message: 'Scope not found' });
   }
 
-  const topic = topicsData[scope].find(t => t.id === parseInt(id));
+  const topic = topicsData[scope].find(t => t.id === parseInt(id, 10));
   if (!topic) {
     return res.status(404).json({ message: 'Topic not found' });
   }

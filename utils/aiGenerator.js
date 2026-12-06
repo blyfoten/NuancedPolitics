@@ -1,9 +1,40 @@
-const OpenAI = require('openai');
 const { getConfig } = require('./aiConfig');
+const { runHeadlessPrompt, extractJsonFromText } = require('./aiRunner');
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY
-});
+const TOPICS_SCHEMA = {
+  type: 'object',
+  properties: {
+    topics: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          description: { type: 'string' }
+        },
+        required: ['title', 'description']
+      }
+    }
+  },
+  required: ['topics']
+};
+
+const ARGUMENTS_SCHEMA = {
+  type: 'object',
+  properties: {
+    arguments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          content: { type: 'string' }
+        },
+        required: ['content']
+      }
+    }
+  },
+  required: ['arguments']
+};
 
 /**
  * Replace template placeholders like {{key}} in a prompt string
@@ -11,14 +42,14 @@ const openai = new OpenAI({
 function fillPrompt(template, vars) {
   let result = template;
   for (const [key, value] of Object.entries(vars)) {
-    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), value);
+    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), () => String(value));
   }
   return result;
 }
 
 /**
- * Generate N debate topics for a given scope.
- * Returns array of { title, description }
+ * Generate N debate topics for a given scope via headless `agy` or `claude` CLI.
+ * Returns { items: Array<{ title, description }>, provider: string, durationMs: number }
  */
 async function generateTopics(count, scope, existingTitles = []) {
   const cfg = getConfig('generateTopics');
@@ -30,26 +61,31 @@ async function generateTopics(count, scope, existingTitles = []) {
   });
 
   try {
-    const response = await openai.chat.completions.create({
+    const result = await runHeadlessPrompt({
+      prompt,
+      provider: cfg.provider,
       model: cfg.model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: cfg.temperature,
-      max_tokens: 1500
+      effort: cfg.effort,
+      jsonSchema: TOPICS_SCHEMA
     });
 
-    const content = response.choices[0].message.content.trim();
-    // Strip markdown code fences if present
-    const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const topics = JSON.parse(cleaned);
+    const parsed = result.data || extractJsonFromText(result.text);
+    const topics = Array.isArray(parsed) ? parsed : parsed?.topics;
 
     if (!Array.isArray(topics)) {
-      throw new Error('Response is not an array');
+      throw new Error('Response does not contain a topics array');
     }
 
-    return topics.slice(0, count).map(t => ({
+    const items = topics.slice(0, count).map((t) => ({
       title: t.title || 'Untitled',
       description: t.description || ''
     }));
+
+    return {
+      items,
+      provider: result.provider,
+      durationMs: result.durationMs
+    };
   } catch (error) {
     console.error('Error generating topics:', error.message);
     throw error;
@@ -57,9 +93,9 @@ async function generateTopics(count, scope, existingTitles = []) {
 }
 
 /**
- * Generate N arguments for one side of a topic.
+ * Generate N arguments for one side of a topic via headless `agy` or `claude` CLI.
  * side: 'for' or 'against'
- * Returns array of { content }
+ * Returns { items: Array<{ content }>, provider: string, durationMs: number }
  */
 async function generateArguments(topicTitle, count, side) {
   const cfg = getConfig('generateArguments');
@@ -72,24 +108,30 @@ async function generateArguments(topicTitle, count, side) {
   });
 
   try {
-    const response = await openai.chat.completions.create({
+    const result = await runHeadlessPrompt({
+      prompt,
+      provider: cfg.provider,
       model: cfg.model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: cfg.temperature,
-      max_tokens: 2000
+      effort: cfg.effort,
+      jsonSchema: ARGUMENTS_SCHEMA
     });
 
-    const content = response.choices[0].message.content.trim();
-    const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const args = JSON.parse(cleaned);
+    const parsed = result.data || extractJsonFromText(result.text);
+    const args = Array.isArray(parsed) ? parsed : parsed?.arguments;
 
     if (!Array.isArray(args)) {
-      throw new Error('Response is not an array');
+      throw new Error('Response does not contain an arguments array');
     }
 
-    return args.slice(0, count).map(a => ({
+    const items = args.slice(0, count).map((a) => ({
       content: a.content || ''
     }));
+
+    return {
+      items,
+      provider: result.provider,
+      durationMs: result.durationMs
+    };
   } catch (error) {
     console.error('Error generating arguments:', error.message);
     throw error;

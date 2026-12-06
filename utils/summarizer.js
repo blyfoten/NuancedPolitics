@@ -1,9 +1,25 @@
-const OpenAI = require('openai');
 const { getConfig } = require('./aiConfig');
+const { runHeadlessPrompt, extractJsonFromText } = require('./aiRunner');
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY
-});
+const SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: {
+    forBullets: {
+      type: 'array',
+      items: { type: 'string' }
+    },
+    againstBullets: {
+      type: 'array',
+      items: { type: 'string' }
+    },
+    verdict: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 100
+    }
+  },
+  required: ['forBullets', 'againstBullets', 'verdict']
+};
 
 /**
  * Replace template placeholders like {{key}} in a prompt string
@@ -11,15 +27,14 @@ const openai = new OpenAI({
 function fillPrompt(template, vars) {
   let result = template;
   for (const [key, value] of Object.entries(vars)) {
-    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), value);
+    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), () => String(value));
   }
   return result;
 }
 
 /**
- * Generates a debate summary and verdict from arguments.
- * Reads model/prompt/temperature from aiConfig dynamically.
- * Returns { forBullets: string[], againstBullets: string[], verdict: number }
+ * Generates a debate summary and verdict from arguments using headless `agy` or `claude` CLI.
+ * Returns { forBullets: string[], againstBullets: string[], verdict: number, provider: string, durationMs: number }
  * verdict: 0 = fully in favor, 100 = fully against
  */
 const summarizeDebate = async (topicTitle, forArguments, againstArguments) => {
@@ -39,21 +54,22 @@ const summarizeDebate = async (topicTitle, forArguments, againstArguments) => {
   });
 
   try {
-    const response = await openai.chat.completions.create({
+    const result = await runHeadlessPrompt({
+      prompt,
+      provider: cfg.provider,
       model: cfg.model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: cfg.temperature,
-      max_tokens: 500
+      effort: cfg.effort,
+      jsonSchema: SUMMARY_SCHEMA
     });
 
-    const content = response.choices[0].message.content.trim();
-    const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const parsed = JSON.parse(cleaned);
+    const parsed = result.data || extractJsonFromText(result.text);
 
     return {
       forBullets: Array.isArray(parsed.forBullets) ? parsed.forBullets.slice(0, 3) : [],
       againstBullets: Array.isArray(parsed.againstBullets) ? parsed.againstBullets.slice(0, 3) : [],
-      verdict: Math.max(0, Math.min(100, parseInt(parsed.verdict) || 50))
+      verdict: Math.max(0, Math.min(100, parseInt(parsed.verdict, 10) || 50)),
+      provider: result.provider,
+      durationMs: result.durationMs
     };
   } catch (error) {
     console.error('Error generating AI summary:', error.message);
